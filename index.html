@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qin  时钟设置</title>
+<style>
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; max-width: 480px;
+         margin: 40px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 22px; }
+  .card { background: #F5F6F7; border: 1px solid #ddd; border-radius: 10px; padding: 18px; margin-top: 16px; }
+  button { width: 100%; padding: 12px; font-size: 16px; margin-top: 10px;
+           border: 0; border-radius: 8px; background: #1a73e8; color: #fff; cursor: pointer; }
+  button:disabled { background: #bbb; cursor: not-allowed; }
+  button.secondary { background: #f1f3f4; color: #333; }
+  /* 温度校准: 温度行内的小加减按钮 */
+  .temp-adj { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; white-space: nowrap; }
+  .temp-btn { width: auto; min-width: 26px; padding: 2px 8px; margin: 0; font-size: 14px; border-radius: 6px; }
+  #tempOffset { display: inline-block; min-width: 34px; text-align: center; color: #1a73e8; font-size: 13px; }
+  #btnSync { transition: transform .08s, background .15s; }
+  #btnSync:active:not(:disabled) { transform: scale(.95); background: #0f57b3; }
+  .row { margin: 8px 0; font-size: 15px; }
+  .label { color: #666; }
+  /* 窄屏换行控制: 标签与值各自成块, 只在"："后换行; 值整体不拆(数字/单位不分离) */
+  .info-col .row { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .info-col .row > span { white-space: nowrap; }
+  /* 窄屏: 限制右列宽度, 本机时间自己换行, 把空间让给左列(日期/时间不再被挤得乱跳) */
+  @media (max-width: 430px) {
+    .local-col { max-width: 140px; }
+  }
+  #log { margin-top: 14px; font-size: 13px; color: #555; min-height: 20px; }
+  .warn { background: #fff4e5; border: 1px solid #ffcc80; border-radius: 8px;
+          padding: 12px; font-size: 13px; line-height: 1.6; color: #663c00; }
+  .big { font-size: 20px; font-weight: 500; }
+  .alarm-item { border: 1px solid #eee; border-radius: 8px; padding: 12px; margin-top: 10px;
+                background: #fafafa; }
+  .alarm-title { font-size: 15px; font-weight: 500; margin-bottom: 8px; }
+  .alarm-title label { font-weight: 400; font-size: 14px; margin-left: 12px; }
+  .alarm-time { font-size: 16px; margin: 6px 0; }
+  .alarm-time input { font-size: 16px; padding: 4px 8px; border: 1px solid #ccc;
+                      border-radius: 6px; }
+  .alarm-days { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; margin-top: 6px; }
+  .alarm-days label { padding: 4px 6px; border: 1px solid #ddd; border-radius: 6px; background: #fff; }
+  .alarm-days .every { background: #e8f0fe; }
+  .hint { font-size: 12px; color: #999; line-height: 1.5; }
+  .save-result { font-size: 13px; margin-top: 8px; min-height: 18px; color: #2a7; }
+  .save-result.err { color: #d33; }
+</style>
+</head>
+<body>
+<h1>Qin  时钟设置</h1>
+
+<div class="warn" id="envWarn" style="display:none">
+  当前环境不支持 Web Bluetooth。请在 <b>Android Chrome</b> 或 <b>电脑 Chrome/Edge</b> 中，
+  通过 <b>https://</b> 或 <b>localhost</b> 打开本页面（不要用 file:// 双击打开）。
+</div>
+
+<!-- 头部：连接时读一次设备状态，校时后刷新 -->
+<div class="card">
+  <div style="display:flex; gap:12px; align-items:flex-start">
+    <!-- 左列：设备信息 -->
+    <div class="info-col" style="flex:1; min-width:0">
+      <div class="row"><span class="label">设备时间：</span><span class="big" id="devClock">--</span></div>
+      <div class="row"><span class="label">设备日期：</span><span id="devDate">--</span></div>
+      <div class="row"><span class="label">设备温度：</span><span id="devTemp">--</span>
+        <span class="temp-adj">
+          <button id="btnTempMinus" class="temp-btn" title="温度减0.1">−</button>
+          <span id="tempOffset">0.0</span>
+          <button id="btnTempPlus" class="temp-btn" title="温度加0.1">+</button>
+        </span>
+      </div>
+      <div class="row"><span class="label">电池电压：</span><span id="batV">--</span></div>
+      <div class="row"><span class="label">电量：</span><span id="batPct">--</span></div>
+      <div class="row" style="font-size:12px;color:#999"><span class="label">原始值：</span><span id="batRaw">--</span></div>
+      <div class="row"><span class="label">连接状态：</span><span id="status">未连接</span></div>
+    </div>
+    <!-- 右列：本机时间(固定位置) + 校准按钮(本机时间下方) -->
+    <div class="info-col local-col" style="flex:0 0 auto; text-align:center">
+      <div class="row" style="font-size:13px"><span class="label">本机时间：</span><span id="localTime">--</span></div>
+      <button id="btnSync" disabled style="width:auto; min-width:96px; padding:10px 12px; margin-top:6px">校准时钟</button>
+    </div>
+  </div>
+  <div id="log"></div>
+  <button id="btnConnect">连接时钟</button>
+</div>
+
+<!-- 蓝牙设置：发射功率 + 广播模式 -->
+<div class="card">
+  <div class="row"><span class="label">蓝牙设置</span></div>
+  <div class="row"><span class="label">发射功率：</span><span id="txpowerVal">--</span></div>
+  <button id="btnTxPower" disabled>切换功率（+4dBm / 0dBm）</button>
+  <div class="row" style="margin-top:8px"><span class="label">广播模式：</span><span id="advModeVal">--</span></div>
+  <button id="btnAdvMode" disabled>切换（自关闭 / 常开）</button>
+  <div class="hint" style="margin-top:8px">
+    +4dBm 传输远但耗电（约10米内可用）；0dBm 省电。<br>
+    自关闭：上电3分钟/断开30秒无连接则停广播。<br>
+    常开：广播持续不停，灯闪30秒后灭，连接时常亮并响一声。
+  </div>
+</div>
+
+<div class="card">
+  <div class="row"><span class="label">显示亮度（松手后写入，掉电保存）</span></div>
+  <div class="row">
+    <span class="label">暗档：</span><span id="darkVal">--</span>
+    <input type="range" id="darkRange" min="0" max="15" step="1" value="1" disabled style="width:100%;margin-top:6px">
+  </div>
+  <div class="row">
+    <span class="label">亮档：</span><span id="brightVal">--</span>
+    <input type="range" id="brightRange" min="0" max="15" step="1" value="15" disabled style="width:100%;margin-top:6px">
+  </div>
+  <div class="row" style="font-size:12px;color:#999">0=最暗，15=最亮</div>
+</div>
+
+<!-- 闹钟：默认3组，可增到5组 -->
+<div class="card">
+  <div class="row"><span class="label">闹钟（默认3组，最多5组）</span></div>
+  <div id="alarmList"></div>
+  <button id="btnAddAlarm" class="secondary">+ 增加一组闹钟</button>
+  <button id="btnSaveAlarms" disabled>保存闹钟</button>
+  <div id="saveResult" class="save-result"></div>
+  <div class="hint" style="margin-top:8px">
+    选中"每天"= 每天响；否则可勾选具体星期几（可多选）。<br>
+    响铃组数：每个闹钟独立设置，每组6声、组间停1秒。<br>
+    循环=按星期每天重复；单次=响完后该闹钟自动关闭（启用取消勾选）。<br>
+    保存后存到手机本地；若固件支持 0xFD06 也会写入设备（掉电不丢）。
+  </div>
+</div>
+
+<script>
+const SERVICE_UUID        = 0xFD00;
+const CHAR_TIME_UUID      = 0xFD01;  // 只读: 7 字节 [年%100,月,日,星期(0=周日),时,分,秒]
+const CHAR_TEMP_UUID      = 0xFD02;  // 只读: int16 0.1°C (小端)
+const CHAR_TIMESET_UUID   = 0xFD03;  // 可写: [年%100,月,日,时,分,秒,0]
+const CHAR_BAT_UUID       = 0xFD04;  // 只读: uint16 mV (小端)
+const CHAR_BRIGHT_UUID    = 0xFD05;  // 读写: [暗档0~15, 亮档0~15]
+const CHAR_ALARM_UUID     = 0xFD06;  // 读写(需固件支持): 5组 × 4字节 [使能,时,分,星期掩码]
+const CHAR_TXPOWER_UUID   = 0xFD07;  // 读写: 1字节 dBm 有符号(4 或 0)
+const CHAR_ADVMODE_UUID   = 0xFD08;  // 读写: 1字节 (0=自关闭, 1=常开)
+const CHAR_TEMPOFF_UUID   = 0xFD09;  // 读写: int16 温度补偿偏移 0.1°C (小端, ±100)
+
+const BAT_EMPTY_MV = 3500;
+const BAT_FULL_MV  = 4150;
+const BAT_ERR = {
+  0xFFE1: 'START超时(检查SAADC)', 0xFFE2: 'SAMPLE超时(检查SAADC)',
+  0xFFE3: 'STOP超时(检查SAADC)', 0xFFE4: 'ADC读数为0(检查P0.31接线)',
+  0xBEEF: '采样未执行(固件未烧录新版本?)', 0x0000: 'read_mv返回0(旧固件?)'
+};
+const WEEK_NAMES = ['周日','周一','周二','周三','周四','周五','周六'];
+const DAY_LABELS = ['日','一','二','三','四','五','六'];  // bit0=周日 ... bit6=周六
+const ALARM_MAX  = 5;
+const ALARM_LEN  = ALARM_MAX * 4;       // 20字节: 5组×4字节
+const GROUP_SHIFT = 5;                  // 响铃组数在每组[0]的bit7~5
+const GROUP_MASK  = 0xE0;
+const ONCE_MASK   = 0x02;               // 单次标志bit1: 0=循环, 1=单次(响后自动关闭)
+const EN_MASK     = 0x01;               // 使能位bit0
+const LS_KEY     = 'qin_alarms';
+const LS_KEY_TEMP_OFFSET = 'qin_temp_offset';  // 温度校准偏移(单位0.1°C, 仅网页显示层)
+
+let device, server, timeChar, tempChar, timesetChar, batChar, brightChar, alarmChar;
+let txpowerChar = null, advmodeChar = null, tempoffChar = null;
+let batTimer = null;
+let clockTimer = null;   // 连接后每秒刷新设备时间/日期/星期/温度
+let m_alarmSyncTick = 0;              // 闹钟启用位轻量同步计数器(每3秒一次)
+let lastDevAlarmEnable = null;        // 上次读到的设备端各闹钟启用状态, 用于"启用->禁用"边沿检测
+/* 定时轮询防重入: 上一次还没读完就跳过本次, 避免慢设备时队列无限积压,
+ * 把用户的保存/校时/设置操作饿死在队尾(曾导致保存慢十几秒后超时断连)。 */
+let m_clockBusy = false;
+let m_batBusy   = false;
+let m_syncBusy  = false;
+let alarmCount = 3;
+let m_connecting = false;   // 连接互斥: 防止自动重连/手动点击/重试并发, 否则 gatt.connect() 报 Connection attempt failed
+
+/* 温度校准偏移: 单位 0.1°C, 存在设备 0xFD09 (掉电保持), 由设备统一施加到温度读数。
+ * 设备上报的 0xFD02 已是补偿后的值, 网页直接显示, 不再本地相加。
+ * tempOffsetTenths  = 设备当前偏移(读回), 用于按钮步进;
+ * pendingLocalOff   = 旧版仅网页显示的本地偏移, 若设备偏移为0则连接后一次性写入设备迁移。 */
+let tempOffsetTenths = 0;
+let pendingLocalOff = 0;
+try { pendingLocalOff = parseInt(localStorage.getItem(LS_KEY_TEMP_OFFSET), 10) || 0; } catch (e) { }
+
+/* 连接互斥锁: 拿到锁返回 true, 拿不到返回 false(调用方跳过本次请求) */
+function beginConnect() {
+  if (m_connecting) return false;
+  m_connecting = true;
+  return true;
+}
+function endConnect() { m_connecting = false; }
+let m_setting_busy = false;   /* 设置互斥: 防止功率/模式按钮连点导致GATT并发 */
+function beginSetting() {
+  if (m_setting_busy) { log('设置中，请稍候'); return false; }
+  m_setting_busy = true;
+  return true;
+}
+function endSetting() { m_setting_busy = false; }
+let m_alarm_saving = false;     /* 保存闹钟进行中: 暂停0xFD06轮询, 避免读写撞车 */
+let m_page_connected = false;   /* 页面GATT是否真正就绪(区别于物理灯亮) */
+function isConnected() { return m_page_connected && !!(device && device.gatt && device.gatt.connected); }
+
+const $ = id => document.getElementById(id);
+function log(s) { $('log').textContent = s; }
+function pad(n) { return String(n).padStart(2, '0'); }
+
+/* ===== GATT 全局串行队列 =====
+ * Web Bluetooth 同一时刻只允许一个 GATT 操作(不分特征值)。网页有多个定时器在读
+ * (每秒时间/温度、每3秒闹钟、每10秒电池) + 用户点击写入(保存/校时/功率/模式/亮度),
+ * 只要两个操作重叠就报 "GATT operation already in progress" —— 这就是保存失败的根因。
+ * 所有 readValue/writeValue 统一排队, 前一个结束再执行下一个, 彻底消除并发。 */
+let gattQueue = Promise.resolve();
+function gattOp(fn) {
+  const p = gattQueue.then(fn, fn);   // 前一个成功或失败, 都继续执行本任务
+  gattQueue = p.catch(() => {});      // 本任务失败也不让队列中断
+  return p;
+}
+function writeBytes(char, data) {
+  return gattOp(() => char.writeValue(data));
+}
+
+async function readBytes(char) {
+  const dv = await gattOp(() => char.readValue());
+  return new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+}
+function hexOf(v) {
+  return Array.from(v).map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('-');
+}
+
+if (!navigator.bluetooth) {
+  $('envWarn').style.display = 'block';
+  $('btnConnect').disabled = true;
+}
+
+function updateLocalTime() {
+  const d = new Date();
+  $('localTime').textContent =
+    d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' +
+    pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+updateLocalTime();
+setInterval(updateLocalTime, 1000);
+
+/* 连接后/校时后读一次设备时钟、日期、星期、温度。
+ * 0xFD01 = 7 字节 [年%100,月,日,星期(0=周日),时,分,秒], 全部来自 DS3231(电池供电持续走时)。 */
+async function readClockStatus() {
+  if (m_clockBusy) return;                        /* 上次未读完, 跳过本次, 防止队列积压 */
+  if (!timeChar || !tempChar || !device.gatt.connected) return;
+  m_clockBusy = true;
+  try {
+    const t = await readBytes(timeChar);           // [年%100,月,日,星期,时,分,秒]
+    const tv = await readBytes(tempChar);          // int16 小端, 0.1°C
+    let raw = tv[0] | (tv[1] << 8);
+    if (raw >= 0x8000) raw -= 0x10000;             // 有符号
+    // 兼容旧固件: 长度>=7 才是新格式, 否则退回本机时间显示
+    if (t.length >= 7) {
+      const wd = (t[3] >= 0 && t[3] <= 6) ? t[3] : 0;
+      $('devDate').textContent =
+        (2000 + t[0]) + '-' + pad(t[1]) + '-' + pad(t[2]) + ' ' + WEEK_NAMES[wd];
+      $('devClock').textContent = pad(t[4]) + ':' + pad(t[5]) + ':' + pad(t[6]);
+    } else {
+      const now = new Date();
+      $('devClock').textContent = pad(t[0]) + ':' + pad(t[1]) + ':' + pad(t[2]);
+      $('devDate').textContent  =
+        now.getFullYear() + '-' + pad(now.getMonth()+1) + '-' + pad(now.getDate()) +
+        ' ' + WEEK_NAMES[now.getDay()];
+    }
+    renderTemp(raw);               // 设备上报的已是补偿后的温度, 直接显示
+  } catch (e) { /* 静默: 特征值暂不可用 */ }
+  finally { m_clockBusy = false; }
+}
+
+/* 温度校准: 偏移存在设备 0xFD09 (掉电保持), 设备把偏移加到读数上再上报 0xFD02。
+ * 网页只负责显示设备值 + 读写偏移; 中间数字显示设备当前偏移。 */
+function renderTemp(compensated) {
+  const off = tempOffsetTenths;
+  $('tempOffset').textContent = (off > 0 ? '+' : '') + (off / 10).toFixed(1);
+  if (compensated !== undefined) {
+    $('devTemp').textContent = (compensated / 10).toFixed(1) + ' °C';
+  }
+}
+
+/* 连接后从设备读回偏移; 若设备偏移为0而旧版本地存了偏移, 一次性写入设备迁移(之后废弃本地) */
+async function readTempOffset() {
+  if (!tempoffChar || !isConnected()) return;
+  try {
+    const v = await readBytes(tempoffChar);
+    let off = v[0] | (v[1] << 8);
+    if (off >= 0x8000) off -= 0x10000;
+    if (off > 100) off = 100;
+    if (off < -100) off = -100;
+    tempOffsetTenths = off;
+
+    /* 旧版"仅网页显示"的本地偏移迁移: 设备为0且本地非0时写一次到设备 */
+    if (off === 0 && pendingLocalOff !== 0) {
+      const mig = pendingLocalOff > 100 ? 100 : (pendingLocalOff < -100 ? -100 : pendingLocalOff);
+      await writeTempOffset(mig, true);
+      tempOffsetTenths = mig;
+      try { localStorage.removeItem(LS_KEY_TEMP_OFFSET); } catch (e) { }
+      log('温度偏移已从本机迁移到设备（掉电保持）');
+    }
+    renderTemp();
+  } catch (e) { /* 静默 */ }
+}
+
+/* 写入偏移到设备: data = int16 小端 */
+async function writeTempOffset(off, silent) {
+  if (!tempoffChar || !isConnected()) return false;
+  const v = new Uint8Array([off & 0xFF, (off >> 8) & 0xFF]);
+  try {
+    await writeBytes(tempoffChar, v);
+    if (!silent) {
+      log('温度校准：' + (off > 0 ? '+' : '') + (off / 10).toFixed(1) + ' °C（已写入设备，掉电保持）');
+    }
+    return true;
+  } catch (e) {
+    if (!silent) log('温度校准失败：' + e.message);
+    return false;
+  }
+}
+
+/* 按钮步进: 先写设备, 成功后更新界面(设备下一秒轮询会回读补偿后的温度) */
+async function adjustTemp(step) {
+  if (!isConnected() || !tempoffChar) { log('请先连接设备再校准温度'); return; }
+  let next = tempOffsetTenths + step;
+  if (next > 100) next = 100;
+  if (next < -100) next = -100;
+  if (next === tempOffsetTenths) { log('已达校准上限（±10.0°C）'); return; }
+  const ok = await writeTempOffset(next, false);
+  if (ok) {
+    /* 即时反馈: 当前温度 + 偏移增量, 不等下一秒轮询 (设备随后回读会确认同值) */
+    const curText = $('devTemp').textContent;
+    const m = parseFloat(curText);
+    const delta = next - tempOffsetTenths;
+    tempOffsetTenths = next;
+    if (!isNaN(m)) $('devTemp').textContent = (m + delta / 10).toFixed(1) + ' °C';
+    renderTemp();
+  }
+}
+$('btnTempMinus').onclick = () => adjustTemp(-1);
+$('btnTempPlus').onclick  = () => adjustTemp(1);
+renderTemp();   /* 页面打开先显示偏移(未连接时为0, 连接后由 readTempOffset 覆盖) */
+
+/* ---------------- 蓝牙连接: 自动重试 + 页面打开自动重连 ---------------- */
+const DEVICE_NAME = 'Qin';
+const GATT_RETRY  = 2;      /* GATT连接/服务发现失败后最多重试2次(共3次尝试) */
+const GATT_DELAY  = 8000;   /* 每次重试间隔 ms: 等8秒, 避免设备还在连接中就重试 */
+
+function onDisconnected() {
+  m_page_connected = false;
+  /* 清零轮询忙标志: 断连时 pending 读被 reject, 防止旧标志残留卡住重连后的轮询 */
+  m_clockBusy = false; m_batBusy = false; m_syncBusy = false; m_alarm_saving = false;
+  $('status').textContent = '未连接（已断开）';
+  $('devClock').textContent = '--';
+  $('devDate').textContent = '--';
+  $('devTemp').textContent = '--';
+  $('btnSync').disabled = true;
+  $('darkRange').disabled = true;
+  $('brightRange').disabled = true;
+  $('btnSaveAlarms').disabled = true;
+  $('btnTxPower').disabled = true;
+  $('btnAdvMode').disabled = true;
+  clearInterval(batTimer);
+  clearInterval(clockTimer);
+  log('设备已断开');
+}
+
+function attachDisconnectHandler(dev) {
+  dev.addEventListener('gattserverdisconnected', onDisconnected);
+}
+
+/* 连接+服务发现+UI初始化, 失败自动重试。
+ * 只重试 GATT 层(不重复弹设备选择窗), 专治首次握手偶发超时。 */
+async function connectGatt(dev) {
+  /* 互斥: 自动重连/手动点击/重试 不得并发, 否则同一设备被同时 gatt.connect()
+   * 会抛 "Connection attempt failed" —— 设备灯已亮但页面GATT没建立 */
+  if (!beginConnect()) {
+    log('已有连接进行中，忽略本次重复请求');
+    return false;
+  }
+  try {
+    let lastErr;
+    for (let i = 0; i <= GATT_RETRY; i++) {
+      try {
+        if (!dev.gatt.connected) {
+          server = await dev.gatt.connect();
+        } else {
+          server = dev.gatt;   /* 物理已连上(灯亮), 直接复用, 不再重复 connect */
+        }
+        const svc = await server.getPrimaryService(SERVICE_UUID);
+        timeChar    = await svc.getCharacteristic(CHAR_TIME_UUID);
+        tempChar    = await svc.getCharacteristic(CHAR_TEMP_UUID);
+        timesetChar = await svc.getCharacteristic(CHAR_TIMESET_UUID);
+        batChar     = await svc.getCharacteristic(CHAR_BAT_UUID);
+        brightChar  = await svc.getCharacteristic(CHAR_BRIGHT_UUID);
+        try { alarmChar = await svc.getCharacteristic(CHAR_ALARM_UUID); }
+        catch (e) { alarmChar = null; }   // 固件未做 0xFD06 时, 闹钟只存本地
+        try { txpowerChar = await svc.getCharacteristic(CHAR_TXPOWER_UUID); }
+        catch (e) { txpowerChar = null; }
+        try { advmodeChar = await svc.getCharacteristic(CHAR_ADVMODE_UUID); }
+        catch (e) { advmodeChar = null; }
+        try { tempoffChar = await svc.getCharacteristic(CHAR_TEMPOFF_UUID); }
+        catch (e) { tempoffChar = null; }   // 旧固件无 0xFD09 时, 校准按钮不可用
+
+        device = dev;
+        m_page_connected = true;
+        $('status').textContent = '已连接：' + (device.name || DEVICE_NAME);
+        $('btnSync').disabled = false;
+        $('darkRange').disabled = false;
+        $('brightRange').disabled = false;
+        $('btnSaveAlarms').disabled = false;
+        $('btnTxPower').disabled = !txpowerChar;
+        $('btnAdvMode').disabled = !advmodeChar;
+        log('连接成功，服务 0xFD00 已就绪');
+
+        readClockStatus();
+        clearInterval(clockTimer);
+        clockTimer = setInterval(() => {                   // 每秒刷新设备时间/日期/星期/温度
+          readClockStatus();
+          if (++m_alarmSyncTick % 3 === 0) syncAlarmEnableFromDevice();  // 每3秒单向同步闹钟启用位
+        }, 1000);
+        readBrightness();
+        if (txpowerChar) readTxPower();
+        if (advmodeChar) readAdvMode();
+        if (tempoffChar) readTempOffset();
+        if (alarmChar) readAlarmsFromDevice();
+        setTimeout(readBattery, 1200);
+        clearInterval(batTimer);
+        batTimer = setInterval(readBattery, 10000);
+        return true;   // 成功
+      } catch (e) {
+        lastErr = e;
+        if (i < GATT_RETRY) {
+          log('连接中，' + (GATT_DELAY/1000) + '秒后重试 ' + (i + 1) + '/' + GATT_RETRY + '...');
+          await new Promise(r => setTimeout(r, GATT_DELAY));
+        }
+      }
+    }
+    throw lastErr;
+  } finally {
+    endConnect();   /* 无论成功/失败都释放锁, 避免锁死 */
+  }
+}
+
+$('btnConnect').onclick = async () => {
+  if (m_connecting) { log('连接进行中，请稍候'); return; }
+  if (isConnected()) { log('设备已连接，无需重连'); return; }
+  try {
+    log('正在搜索设备 ' + DEVICE_NAME + '...');
+    /* 按名字过滤: 选择窗口只显示名为 Qin 的设备; 首次连接仍需用户点击触发 */
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ name: DEVICE_NAME }],
+      optionalServices: [SERVICE_UUID]
+    });
+    log('正在连接设备...');   /* 选完设备/配对完成后立即更新文案 */
+    attachDisconnectHandler(dev);
+    await connectGatt(dev);
+  } catch (e) {
+    log('连接失败：' + e.message);
+  }
+};
+
+/* 页面打开自动重连: getDevices() 只能找回此前已授权过的设备(浏览器安全策略),
+ * 首次使用仍需点一次连接按钮授权; 之后打开网页会自动连。 */
+async function tryAutoReconnect() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
+  if (m_connecting) return;   /* 连接进行中则不打扰 */
+  try {
+    const paired = await navigator.bluetooth.getDevices();
+    const dev = paired.find(d => d.name === DEVICE_NAME);
+    if (!dev) return;
+    log('发现已授权设备 ' + DEVICE_NAME + '，自动连接中...');
+    attachDisconnectHandler(dev);
+    await connectGatt(dev);
+  } catch (e) {
+    log('自动连接未成功：' + e.message + '（点连接按钮重试）');
+  }
+}
+tryAutoReconnect();
+
+$('btnSync').onclick = async () => {
+  const btn = $('btnSync');
+  const seq = (btn.dataset.seq = String((+btn.dataset.seq || 0) + 1));
+  /* 按下立刻给视觉反馈, 不等待 GATT 结果 */
+  btn.textContent = '校准中...';
+  btn.style.background = '#f9ab00';
+  const finish = (txt, color) => {
+    if (btn.dataset.seq !== seq) return;   /* 已有更新的点击, 不覆盖 */
+    btn.textContent = txt;
+    btn.style.background = color;
+    setTimeout(() => {
+      if (btn.dataset.seq !== seq) return;
+      btn.textContent = '校准时钟';
+      btn.style.background = '';           /* 恢复默认样式 */
+    }, 1500);
+  };
+  try {
+    const d = new Date(Date.now() + 1000);  // +1秒补偿写入->刷新延迟
+    const data = new Uint8Array([
+      d.getFullYear() % 100, d.getMonth() + 1, d.getDate(),
+      d.getHours(), d.getMinutes(), d.getSeconds(), 0
+    ]);
+    await writeBytes(timesetChar, data);
+    finish('校准完成', '#2e7d32');
+    log('已发送校时(+1秒补偿)：' + Array.from(data).join(',') + '（约 1 秒后刷新）');
+    setTimeout(readClockStatus, 1500);     // 校时后跟着刷新设备状态
+  } catch (e) {
+    finish('校准失败', '#d32f2f');
+    log('校时失败：' + e.message);
+  }
+};
+
+async function readBattery() {
+  if (m_batBusy) return;                          /* 上次未读完, 跳过本次 */
+  if (!batChar || !device.gatt.connected) return;
+  m_batBusy = true;
+  try {
+    const v = await readBytes(batChar);
+    const mv = v[0] | (v[1] << 8);
+    $('batRaw').textContent = '0x' + hexOf(v);
+    if (BAT_ERR[mv]) {
+      $('batV').textContent = '诊断:' + BAT_ERR[mv];
+      $('batPct').textContent = '--';
+      return;
+    }
+    $('batV').textContent = (mv / 1000).toFixed(2) + ' V';
+    let pct = Math.round((mv - BAT_EMPTY_MV) / (BAT_FULL_MV - BAT_EMPTY_MV) * 100);
+    pct = Math.max(0, Math.min(100, pct));
+    $('batPct').textContent = pct + '%';
+  } catch (e) { }
+  finally { m_batBusy = false; }
+}
+
+async function readBrightness() {
+  if (!brightChar || !device.gatt.connected) return;
+  try {
+    const v = await readBytes(brightChar);
+    if (v.length >= 2) {
+      $('darkRange').value   = v[0];
+      $('brightRange').value = v[1];
+      $('darkVal').textContent   = v[0];
+      $('brightVal').textContent = v[1];
+    }
+  } catch (e) { }
+}
+
+/* === 蓝牙设置: 发射功率 + 广播模式 === */
+async function readTxPower() {
+  if (!txpowerChar || !device.gatt.connected) return;
+  try {
+    const v = await readBytes(txpowerChar);
+    const dbm = (v[0] << 24) >> 24;   // 按有符号解析(JS int8)
+    $('txpowerVal').textContent = (dbm > 0 ? '+' + dbm : dbm) + ' dBm';
+  } catch (e) { }
+}
+
+$('btnTxPower').onclick = async () => {
+  if (!txpowerChar || !device.gatt.connected) { log('请先连接设备'); return; }
+  if (!beginSetting()) return;
+  const btn = $('btnTxPower');
+  btn.disabled = true;
+  try {
+    const cur = (await readBytes(txpowerChar))[0];
+    const next = (cur === 4) ? 0 : 4;   // +4 <-> 0 切换
+    await writeBytes(txpowerChar, new Uint8Array([next]));
+    $('txpowerVal').textContent = (next > 0 ? '+' + next : next) + ' dBm';
+    log('发射功率已设为 ' + (next > 0 ? '+' : '') + next + ' dBm（固件立即生效，掉电保存）');
+  } catch (e) { log('功率设置失败：' + e.message); }
+  finally { btn.disabled = false; endSetting(); }
+};
+
+async function readAdvMode() {
+  if (!advmodeChar || !device.gatt.connected) return;
+  try {
+    const v = await readBytes(advmodeChar);
+    $('advModeVal').textContent = (v[0] === 1) ? '常开' : '自关闭';
+  } catch (e) { }
+}
+
+$('btnAdvMode').onclick = async () => {
+  if (!advmodeChar || !device.gatt.connected) { log('请先连接设备'); return; }
+  if (!beginSetting()) return;
+  const btn = $('btnAdvMode');
+  btn.disabled = true;
+  try {
+    const cur = (await readBytes(advmodeChar))[0];
+    const next = (cur === 1) ? 0 : 1;   // 自关闭 <-> 常开
+    await writeBytes(advmodeChar, new Uint8Array([next]));
+    $('advModeVal').textContent = (next === 1 ? '常开' : '自关闭');
+    log('广播模式已设为' + (next === 1 ? '常开' : '自关闭') + '（掉电保存）');
+  } catch (e) { log('模式设置失败：' + e.message); }
+  finally { btn.disabled = false; endSetting(); }
+};
+
+async function writeBrightness() {
+  if (!brightChar || !device.gatt.connected) return;
+  try {
+    const dark   = parseInt($('darkRange').value, 10);
+    const bright = parseInt($('brightRange').value, 10);
+    await writeBytes(brightChar, new Uint8Array([dark, bright]));
+    $('darkVal').textContent   = dark;
+    $('brightVal').textContent = bright;
+    log('亮度已写入：暗档 ' + dark + ' / 亮档 ' + bright + '（掉电保存）');
+  } catch (e) { log('亮度写入失败：' + e.message); }
+}
+$('darkRange').addEventListener('change', writeBrightness);
+$('brightRange').addEventListener('change', writeBrightness);
+$('darkRange').addEventListener('input',   () => $('darkVal').textContent   = $('darkRange').value);
+$('brightRange').addEventListener('input', () => $('brightVal').textContent = $('brightRange').value);
+
+/* ---------------- 闹钟 ---------------- */
+/* 数据: 5组 × 4字节 = [使能(0/1), 时, 分, 星期掩码]
+ * 每组[0]: bit7~5=响铃组数(1~5), bit1=单次标志, bit0=使能。
+ * 星期掩码: bit0=周日 ... bit6=周六; 0x7F=每天, 0x00=从不 */
+function normalizeGroups(g) {
+  return (g >= 1 && g <= 5) ? g : 1;
+}
+/* 从[0]解出组数(高位), 与固件 alarm_get_groups_from_byte 一致 */
+function getGroupsFromByte(b) {
+  return normalizeGroups((b & GROUP_MASK) >> GROUP_SHIFT);
+}
+/* 把组数写回[0]高位, 保留 bit0 使能 + bit1 单次 */
+function setGroupsToByte(b, g) {
+  return (b & (EN_MASK | ONCE_MASK)) | (normalizeGroups(g) << GROUP_SHIFT);
+}
+function getOnceFromByte(b) { return (b & ONCE_MASK) ? true : false; }
+function setOnceToByte(b, once) {
+  return once ? (b | ONCE_MASK) : (b & ~ONCE_MASK);
+}
+function defaultAlarmData() {
+  const d = new Uint8Array(ALARM_LEN);
+  const presets = [
+    [1, 7,  0, 0x7F],  // 闹钟1: 07:00 每天 开
+    [1, 12, 30, 0x3E], // 闹钟2: 12:30 工作日(周一~周五) 开
+    [1, 18, 0, 0x7F],  // 闹钟3: 18:00 每天 开
+    [0, 7,  0, 0x7F],
+    [0, 7,  0, 0x7F]
+  ];
+  for (let i = 0; i < ALARM_MAX; i++) {
+    d[i*4+0] = setGroupsToByte(presets[i][0], 1);   // 每组默认响1组
+    d[i*4+1] = presets[i][1];
+    d[i*4+2] = presets[i][2];
+    d[i*4+3] = presets[i][3];
+  }
+  return d;
+}
+
+function updateEverydayState(item) {
+  const days = Array.from(item.querySelectorAll('.al-day'));
+  const all = days.every(cb => cb.checked);
+  item.querySelector('.al-everyday').checked = all;
+}
+
+function renderAlarms() {
+  const box = $('alarmList');
+  box.innerHTML = '';
+  for (let i = 0; i < alarmCount; i++) {
+    const item = document.createElement('div');
+    item.className = 'alarm-item';
+    let daysHtml = '';
+    for (let d = 0; d < 7; d++) {
+      daysHtml += '<label><input type="checkbox" class="al-day" value="' + d + '">' + DAY_LABELS[d] + '</label>';
+    }
+    item.innerHTML =
+      '<div class="alarm-title">闹钟 ' + (i+1) +
+        ' <label><input type="checkbox" class="al-en"> 启用</label></div>' +
+      '<div class="alarm-time"><input type="time" class="al-time" value="07:00"></div>' +
+      '<div class="alarm-rgroups-row"><span class="label">响铃组数：</span>' +
+        '<select class="al-rgroups">' +
+          '<option value="1">1 组（约2秒）</option>' +
+          '<option value="2">2 组（约5秒）</option>' +
+          '<option value="3">3 组（约8秒）</option>' +
+          '<option value="4">4 组（约11秒）</option>' +
+          '<option value="5">5 组（约14秒）</option>' +
+        '</select>' +
+        '<select class="al-once" style="margin-left:10px">' +
+          '<option value="0">循环</option>' +
+          '<option value="1">单次</option>' +
+        '</select></div>' +
+      '<div class="alarm-days">' +
+        '<label class="every"><input type="checkbox" class="al-everyday"> 每天</label>' +
+        daysHtml +
+      '</div>';
+
+    item.querySelector('.al-everyday').addEventListener('change', e => {
+      const on = e.target.checked;
+      item.querySelectorAll('.al-day').forEach(cb => { cb.checked = on; });
+    });
+    item.querySelectorAll('.al-day').forEach(cb => {
+      cb.addEventListener('change', () => updateEverydayState(item));
+    });
+    box.appendChild(item);
+  }
+  $('btnAddAlarm').style.display = (alarmCount >= ALARM_MAX) ? 'none' : 'block';
+}
+
+function collectAlarms() {
+  const d = new Uint8Array(ALARM_LEN);  // 未显示的组默认 0 (禁用)
+  document.querySelectorAll('.alarm-item').forEach((item, i) => {
+    const en = item.querySelector('.al-en').checked ? 1 : 0;
+    const tm = item.querySelector('.al-time').value.split(':');
+    let wm = 0;
+    item.querySelectorAll('.al-day').forEach(cb => {
+      if (cb.checked) wm |= (1 << parseInt(cb.value, 10));
+    });
+    const rg = parseInt(item.querySelector('.al-rgroups').value, 10);
+    const once = item.querySelector('.al-once').value === '1';
+    d[i*4+0] = setOnceToByte(setGroupsToByte(en, rg), once);   // bit7~5组数, bit1单次, bit0使能
+    d[i*4+1] = parseInt(tm[0], 10) || 0;
+    d[i*4+2] = parseInt(tm[1], 10) || 0;
+    d[i*4+3] = wm;
+  });
+  return d;
+}
+
+function applyAlarms(d) {
+  document.querySelectorAll('.alarm-item').forEach((item, i) => {
+    if (d.length < (i+1)*4) return;
+    item.querySelector('.al-en').checked = (d[i*4+0] & EN_MASK) ? true : false;
+    item.querySelector('.al-rgroups').value = String(getGroupsFromByte(d[i*4+0]));
+    item.querySelector('.al-once').value = getOnceFromByte(d[i*4+0]) ? '1' : '0';
+    item.querySelector('.al-time').value = pad(d[i*4+1]) + ':' + pad(d[i*4+2]);
+    const wm = d[i*4+3];
+    item.querySelectorAll('.al-day').forEach(cb => {
+      cb.checked = (wm & (1 << parseInt(cb.value, 10))) ? true : false;
+    });
+    updateEverydayState(item);
+  });
+}
+
+function loadAlarmsLocal() {
+  let d;
+  try {
+    const s = localStorage.getItem(LS_KEY);
+    d = s ? new Uint8Array(s.split(',').map(Number)) : defaultAlarmData();
+  } catch (e) { d = defaultAlarmData(); }
+  /* 旧版数据各组[0]高位为0, getGroupsFromByte会自动按1组处理, 无需迁移 */
+  renderAlarms();
+  applyAlarms(d);
+}
+
+/* 保存结果同时显示在按钮下方, 不用滚回顶部日志区看 */
+function saveResult(msg, isErr) {
+  const el = $('saveResult');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = isErr ? 'save-result err' : 'save-result';
+}
+
+async function saveAlarms() {
+  if (!beginSetting()) return;   /* 与功率/模式按钮共用锁, 防止连点GATT并发 */
+  const btn = $('btnSaveAlarms');
+  btn.disabled = true;
+  m_alarm_saving = true;         /* 暂停0xFD06轮询, 避免读写撞车 */
+  saveResult('正在保存...', false);
+  const d = collectAlarms();
+  localStorage.setItem(LS_KEY, Array.from(d).join(','));
+  try {
+    if (alarmChar && device.gatt.connected) {
+      await writeBytes(alarmChar, d);
+      log('闹钟已保存到设备 + 手机本地（掉电不丢）');
+      saveResult('保存成功：已写入设备 + 手机本地（掉电不丢）', false);
+    } else {
+      log('闹钟已存手机本地（固件支持 0xFD06 后可写入设备）');
+      saveResult('保存成功：已存手机本地（设备未连接）', false);
+    }
+  } catch (e) {
+    log('闹钟已存手机本地；设备写入失败：' + e.message);
+    saveResult('设备写入失败：' + e.message + '（已存手机本地）', true);
+  } finally {
+    m_alarm_saving = false;      /* 恢复轮询 */
+    btn.disabled = false;
+    endSetting();
+  }
+}
+
+async function readAlarmsFromDevice() {
+  if (!alarmChar || !device.gatt.connected) return;
+  try {
+    const d = await readBytes(alarmChar);
+    if (d.length >= ALARM_MAX * 4) {
+      applyAlarms(d);
+      lastDevAlarmEnable = Array.from({length: ALARM_MAX}, (_, i) => !!(d[i*4+0] & EN_MASK));
+      localStorage.setItem(LS_KEY, Array.from(d).slice(0, ALARM_LEN).join(','));
+    }
+  } catch (e) { /* 静默: 用本地数据 */ }
+}
+
+/* 单向轻量同步: 检测设备端闹钟"启用->禁用"边沿(即单次闹钟响完自动关闭),
+ * 只取消页面对应"启用"勾选, 不反向打开、不覆盖时间/星期/组数等正在编辑的内容。
+ * 用边沿而非状态比对, 避免误伤"刚勾上还没点保存"的闹钟。 */
+async function syncAlarmEnableFromDevice() {
+  if (m_syncBusy) return;                         /* 上次未读完, 跳过本次 */
+  if (!m_page_connected || !alarmChar || !device.gatt.connected) return;
+  if (m_alarm_saving) return;   /* 保存进行中, 跳过本次轮询避免与写操作撞车 */
+  m_syncBusy = true;
+  try {
+    const d = await readBytes(alarmChar);
+    if (d.length < ALARM_MAX * 4) return;
+    const en = Array.from({length: ALARM_MAX}, (_, i) => !!(d[i*4+0] & EN_MASK));
+    if (lastDevAlarmEnable) {
+      document.querySelectorAll('.alarm-item').forEach((item, i) => {
+        if (i >= ALARM_MAX) return;
+        if (lastDevAlarmEnable[i] && !en[i]) {   // 设备端 启用->禁用 边沿
+          const cb = item.querySelector('.al-en');
+          if (cb && cb.checked) {
+            cb.checked = false;
+            log('闹钟 ' + (i + 1) + ' 单次响完，已自动关闭');
+          }
+        }
+      });
+    }
+    lastDevAlarmEnable = en;
+  } catch (e) { /* 静默: 特征值暂不可用 */ }
+  finally { m_syncBusy = false; }
+}
+
+$('btnAddAlarm').onclick = () => {
+  if (alarmCount >= ALARM_MAX) return;
+  const current = collectAlarms();
+  alarmCount++;
+  renderAlarms();
+  applyAlarms(current);   // 保留已填内容
+};
+$('btnSaveAlarms').onclick = saveAlarms;
+
+loadAlarmsLocal();   // 页面打开即恢复本地闹钟设置
+</script>
+</body>
+</html>
