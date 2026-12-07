@@ -138,7 +138,7 @@ const CHAR_TXPOWER_UUID   = 0xFD07;  // 读写: 1字节 dBm 有符号(4 或 0)
 const CHAR_ADVMODE_UUID   = 0xFD08;  // 读写: 1字节 (0=自关闭, 1=常开)
 const CHAR_TEMPOFF_UUID   = 0xFD09;  // 读写: int16 温度补偿偏移 0.1°C (小端, ±100)
 
-const BAT_EMPTY_MV = 3500;
+const BAT_EMPTY_MV = 3300;
 const BAT_FULL_MV  = 4150;
 const BAT_ERR = {
   0xFFE1: 'START超时(检查SAADC)', 0xFFE2: 'SAMPLE超时(检查SAADC)',
