@@ -23,13 +23,9 @@
   #btnSync:active:not(:disabled) { transform: scale(.95); background: #0f57b3; }
   .row { margin: 8px 0; font-size: 15px; }
   .label { color: #666; }
-  /* 窄屏换行控制: 标签与值各自成块, 只在"："后换行; 值整体不拆(数字/单位不分离) */
+  /* 换行控制: 标签与值各自成块, 只在"："后换行; 值整体不拆(数字/单位不分离) */
   .info-col .row { display: flex; flex-wrap: wrap; align-items: baseline; }
   .info-col .row > span { white-space: nowrap; }
-  /* 窄屏: 限制右列宽度, 本机时间自己换行, 把空间让给左列(日期/时间不再被挤得乱跳) */
-  @media (max-width: 430px) {
-    .local-col { max-width: 140px; }
-  }
   #log { margin-top: 14px; font-size: 13px; color: #555; min-height: 20px; }
   .warn { background: #fff4e5; border: 1px solid #ffcc80; border-radius: 8px;
           padding: 12px; font-size: 13px; line-height: 1.6; color: #663c00; }
@@ -57,37 +53,31 @@
   通过 <b>https://</b> 或 <b>localhost</b> 打开本页面（不要用 file:// 双击打开）。
 </div>
 
-<!-- 头部：连接时读一次设备状态，校时后刷新 -->
+<!-- 头部：连接时读一次设备状态，校时后刷新 (单列, 与 APK 一致) -->
 <div class="card">
-  <div style="display:flex; gap:12px; align-items:flex-start">
-    <!-- 左列：设备信息 -->
-    <div class="info-col" style="flex:1; min-width:0">
-      <div class="row"><span class="label">设备时间：</span><span class="big" id="devClock">--</span></div>
-      <div class="row"><span class="label">设备日期：</span><span id="devDate">--</span></div>
-      <div class="row"><span class="label">环境温度：</span><span id="devTemp">--</span>
-        <span class="temp-adj">
-          <button id="btnTempMinus" class="temp-btn" title="温度减0.1">−</button>
-          <span id="tempOffset">0.0</span>
-          <button id="btnTempPlus" class="temp-btn" title="温度加0.1">+</button>
-        </span>
-      </div>
-      <div class="row"><span class="label">环境湿度：</span><span id="devHum">--</span>
-        <span id="humComfort" class="hum-comfort"></span>
-      </div>
-      <div class="row" style="font-size:11px;color:#999;margin-top:-4px">舒适区间 40~60%RH</div>
-      <div class="row"><span class="label">电池电压：</span><span id="batV">--</span></div>
-      <div class="row"><span class="label">电量：</span><span id="batPct">--</span></div>
-      <div class="row" style="font-size:12px;color:#999"><span class="label">原始值：</span><span id="batRaw">--</span></div>
-      <div class="row"><span class="label">连接状态：</span><span id="status">未连接</span></div>
+  <div class="info-col">
+    <div class="row"><span class="label">设备时间：</span><span class="big" id="devClock">--</span></div>
+    <div class="row"><span class="label">设备日期：</span><span id="devDate">--</span></div>
+    <div class="row"><span class="label">环境温度：</span><span id="devTemp">--</span>
+      <span class="temp-adj">
+        <button id="btnTempMinus" class="temp-btn" title="温度减0.1">−</button>
+        <span id="tempOffset">0.0</span>
+        <button id="btnTempPlus" class="temp-btn" title="温度加0.1">+</button>
+      </span>
     </div>
-    <!-- 右列：本机时间(固定位置) + 校准按钮(本机时间下方) -->
-    <div class="info-col local-col" style="flex:0 0 auto; text-align:center">
-      <div class="row" style="font-size:13px"><span class="label">本机时间：</span><span id="localTime">--</span></div>
-      <button id="btnSync" disabled style="width:auto; min-width:96px; padding:10px 12px; margin-top:6px">校准时钟</button>
+    <div class="row"><span class="label">环境湿度：</span><span id="devHum">--</span>
+      <span id="humComfort" class="hum-comfort"></span>
     </div>
+    <div class="row" style="font-size:11px;color:#999;margin-top:-4px">舒适区间 40~60%RH</div>
+    <div class="row"><span class="label">电池电压：</span><span id="batV">--</span></div>
+    <div class="row"><span class="label">电量：</span><span id="batPct">--</span></div>
+    <div class="row" style="font-size:12px;color:#999"><span class="label">原始值：</span><span id="batRaw">--</span></div>
+    <div class="row"><span class="label">本机时间：</span><span id="localTime">--</span></div>
+    <div class="row" style="font-size:14px;color:#666"><span class="label">连接状态：</span><span id="status">未连接</span></div>
   </div>
-  <div id="log"></div>
   <button id="btnConnect">连接时钟</button>
+  <button id="btnSync" disabled>校准时钟</button>
+  <div id="log"></div>
 </div>
 
 <!-- 蓝牙设置：发射功率 + 广播模式 -->
