@@ -75,7 +75,7 @@
     <div class="row"><span class="label">本机时间：</span><span id="localTime">--</span></div>
     <div class="row" style="font-size:14px;color:#666"><span class="label">连接状态：</span><span id="status">未连接</span></div>
   </div>
-  <button id="btnConnect">连接时钟</button>
+  <button id="btnConnect">搜索并连接 Qin</button>
   <button id="btnSync" disabled>校准时钟</button>
   <div id="log"></div>
 </div>
@@ -367,6 +367,7 @@ function onDisconnected() {
   /* 清零轮询忙标志: 断连时 pending 读被 reject, 防止旧标志残留卡住重连后的轮询 */
   m_clockBusy = false; m_batBusy = false; m_syncBusy = false; m_alarm_saving = false;
   $('status').textContent = '未连接（已断开）';
+  $('btnConnect').textContent = '搜索并连接 Qin';
   $('devClock').textContent = '--';
   $('devDate').textContent = '--';
   $('devTemp').textContent = '--';
@@ -423,6 +424,7 @@ async function connectGatt(dev) {
         device = dev;
         m_page_connected = true;
         $('status').textContent = '已连接：' + (device.name || DEVICE_NAME);
+        $('btnConnect').textContent = '断开连接';
         $('btnSync').disabled = false;
         $('darkRange').disabled = false;
         $('brightRange').disabled = false;
@@ -462,7 +464,13 @@ async function connectGatt(dev) {
 
 $('btnConnect').onclick = async () => {
   if (m_connecting) { log('连接进行中，请稍候'); return; }
-  if (isConnected()) { log('设备已连接，无需重连'); return; }
+  if (isConnected()) {
+    /* 已连接 -> 断开 (与 APK 一致), 断开后由 gattserverdisconnected 事件恢复按钮文字 */
+    log('正在断开设备...');
+    try { device.gatt.disconnect(); }
+    catch (e) { log('断开失败：' + e.message); }
+    return;
+  }
   try {
     log('正在搜索设备 ' + DEVICE_NAME + '...');
     /* 按名字过滤: 选择窗口只显示名为 Qin 的设备; 首次连接仍需用户点击触发 */
