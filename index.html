@@ -17,6 +17,8 @@
   .temp-adj { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; white-space: nowrap; }
   .temp-btn { width: auto; min-width: 26px; padding: 2px 8px; margin: 0; font-size: 14px; border-radius: 6px; }
   #tempOffset { display: inline-block; min-width: 34px; text-align: center; color: #1a73e8; font-size: 13px; }
+  /* 湿度舒适度标签: 舒适绿 / 偏干燥偏潮湿橙 / 干燥潮湿红 */
+  .hum-comfort { margin-left: 8px; font-size: 14px; white-space: nowrap; }
   #btnSync { transition: transform .08s, background .15s; }
   #btnSync:active:not(:disabled) { transform: scale(.95); background: #0f57b3; }
   .row { margin: 8px 0; font-size: 15px; }
@@ -62,13 +64,17 @@
     <div class="info-col" style="flex:1; min-width:0">
       <div class="row"><span class="label">设备时间：</span><span class="big" id="devClock">--</span></div>
       <div class="row"><span class="label">设备日期：</span><span id="devDate">--</span></div>
-      <div class="row"><span class="label">设备温度：</span><span id="devTemp">--</span>
+      <div class="row"><span class="label">环境温度：</span><span id="devTemp">--</span>
         <span class="temp-adj">
           <button id="btnTempMinus" class="temp-btn" title="温度减0.1">−</button>
           <span id="tempOffset">0.0</span>
           <button id="btnTempPlus" class="temp-btn" title="温度加0.1">+</button>
         </span>
       </div>
+      <div class="row"><span class="label">环境湿度：</span><span id="devHum">--</span>
+        <span id="humComfort" class="hum-comfort"></span>
+      </div>
+      <div class="row" style="font-size:11px;color:#999;margin-top:-4px">舒适区间 40~60%RH</div>
       <div class="row"><span class="label">电池电压：</span><span id="batV">--</span></div>
       <div class="row"><span class="label">电量：</span><span id="batPct">--</span></div>
       <div class="row" style="font-size:12px;color:#999"><span class="label">原始值：</span><span id="batRaw">--</span></div>
@@ -137,6 +143,7 @@ const CHAR_ALARM_UUID     = 0xFD06;  // 读写(需固件支持): 5组 × 4字节
 const CHAR_TXPOWER_UUID   = 0xFD07;  // 读写: 1字节 dBm 有符号(4 或 0)
 const CHAR_ADVMODE_UUID   = 0xFD08;  // 读写: 1字节 (0=自关闭, 1=常开)
 const CHAR_TEMPOFF_UUID   = 0xFD09;  // 读写: int16 温度补偿偏移 0.1°C (小端, ±100)
+const CHAR_HUM_UUID       = 0xFD0A;  // 只读: uint8 湿度整数百分比 (%RH)
 
 const BAT_EMPTY_MV = 3300;
 const BAT_FULL_MV  = 4150;
@@ -156,7 +163,7 @@ const EN_MASK     = 0x01;               // 使能位bit0
 const LS_KEY     = 'qin_alarms';
 const LS_KEY_TEMP_OFFSET = 'qin_temp_offset';  // 温度校准偏移(单位0.1°C, 仅网页显示层)
 
-let device, server, timeChar, tempChar, timesetChar, batChar, brightChar, alarmChar;
+let device, server, timeChar, tempChar, timesetChar, batChar, brightChar, alarmChar, humChar;
 let txpowerChar = null, advmodeChar = null, tempoffChar = null;
 let batTimer = null;
 let clockTimer = null;   // 连接后每秒刷新设备时间/日期/星期/温度
@@ -262,8 +269,31 @@ async function readClockStatus() {
         ' ' + WEEK_NAMES[now.getDay()];
     }
     renderTemp(raw);               // 设备上报的已是补偿后的温度, 直接显示
+
+    /* 湿度 0xFD0A: 可选特征, 旧固件无此特征时 humChar 为 null, 保持显示 -- */
+    if (humChar) {
+      try {
+        const hv = await readBytes(humChar);   // uint8 整数百分比
+        const pct = hv[0];
+        $('devHum').textContent = pct + '%RH';
+        renderHumComfort(pct);
+      } catch (e) { /* 静默: 特征值暂不可用 */ }
+    }
   } catch (e) { /* 静默: 特征值暂不可用 */ }
   finally { m_clockBusy = false; }
+}
+
+/* 湿度舒适度指引 (室内常用区间): <30干燥 / 30~40偏干燥 / 40~60舒适 / 60~70偏潮湿 / >70潮湿 */
+function renderHumComfort(pct) {
+  let text, color;
+  if      (pct < 30)  { text = '（干燥）';   color = '#e67300'; }
+  else if (pct < 40)  { text = '（偏干燥）'; color = '#c99000'; }
+  else if (pct <= 60) { text = '（舒适）';   color = '#2a9d4b'; }
+  else if (pct <= 70) { text = '（偏潮湿）'; color = '#c99000'; }
+  else                { text = '（潮湿）';   color = '#e67300'; }
+  const el = $('humComfort');
+  el.textContent = text;
+  el.style.color = color;
 }
 
 /* 温度校准: 偏移存在设备 0xFD09 (掉电保持), 设备把偏移加到读数上再上报 0xFD02。
@@ -397,6 +427,8 @@ async function connectGatt(dev) {
         catch (e) { advmodeChar = null; }
         try { tempoffChar = await svc.getCharacteristic(CHAR_TEMPOFF_UUID); }
         catch (e) { tempoffChar = null; }   // 旧固件无 0xFD09 时, 校准按钮不可用
+        try { humChar = await svc.getCharacteristic(CHAR_HUM_UUID); }
+        catch (e) { humChar = null; }       // 旧固件无 0xFD0A 时, 湿度保持 --
 
         device = dev;
         m_page_connected = true;
